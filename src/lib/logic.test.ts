@@ -4,7 +4,8 @@ import { repsLabel } from './format'
 import { barbellLoads, capabilities, describePlates, dumbbellLoads, landmineLoads, loadsFor, parseList, platesFor } from './equipment'
 import { equipmentUsage, guessKind } from './usage'
 import { canDo, EXERCISE_BY_ID } from './exercises'
-import { avoidedByInjuries, buildRulesPlan, estimateMinutes, swapOptions, type PlanContext } from './planner'
+import { avoidedByInjuries, buildRulesPlan, estimateMinutes, nextFocus, swapOptions, type PlanContext } from './planner'
+import { progressTimed } from './core'
 import { prescribe, type Performance } from './progression'
 import type { Equipment, Profile, Session, SetLog } from './types'
 import { DEFAULT_PROFILE, sessionRange } from './db'
@@ -395,9 +396,6 @@ describe('left/right core moves', () => {
     }
     expect(repsLabel(core.items.find((i) => i.exerciseId === 'bird_dog')!)).toBe('4 × 40s, alternating sides')
   })
-  it('two-sided moves without alternation are unchanged (hollow hold stays 3 sets)', () => {
-    expect(core.items.find((i) => i.exerciseId === 'hollow_hold')!.sets).toBe(3)
-  })
 })
 
 describe('backup reminder', () => {
@@ -480,5 +478,60 @@ describe('review fixes', () => {
     expect(mob.estimatedMinutes).toBeLessThanOrEqual(60)
     const off = buildRulesPlan({ equipment: eq, profile: { ...on, finisher: false }, type: 'mobility', variant: 'A', history: new Map() })
     expect(off.blocks.map((b) => b.name)).not.toContain('Conditioning')
+  })
+})
+
+describe('mobility rotation & core progression', () => {
+  const full: Equipment[] = [{ kind: 'pullup_bar', name: 'b' }, { kind: 'bands', name: 'b', bandLevels: ['x'] }, { kind: 'kettlebells', name: 'k', weights: [15] }, { kind: 'roman_chair', name: 'r' }]
+  const mob = (extra: Partial<PlanContext> = {}) =>
+    buildRulesPlan({ equipment: full, profile: DEFAULT_PROFILE, type: 'mobility', variant: 'A', history: new Map(), ...extra })
+  const coreIds = (p: ReturnType<typeof mob>) => p.blocks.find((b) => b.name === 'Core')!.items.map((i) => i.exerciseId)
+
+  it('focus rotates hips → shoulders → hamstrings → hips', () => {
+    expect(nextFocus(undefined)).toBe('shoulders')
+    expect(nextFocus('shoulders')).toBe('hamstrings')
+    expect(nextFocus('hamstrings')).toBe('hips')
+    expect(nextFocus('hips')).toBe('shoulders')
+    expect(mob({ lastFocus: 'hips' }).title).toMatch(/shoulders/)
+  })
+  it('shoulder day uses shoulder-friendly moves and never dips', () => {
+    const ids = mob({ lastFocus: 'hips' }).blocks.flatMap((b) => b.items.map((i) => i.exerciseId))
+    expect(ids).toEqual(expect.arrayContaining(['yoga_thread_needle', 'mob_band_passthrough', 'mob_wall_slide', 'mob_thoracic']))
+    expect(ids).not.toContain('bench_dip')
+  })
+  it('core covers four kinds of core work and rotates each mobility day', () => {
+    const day0 = coreIds(mob({ mobilityCount: 0 }))
+    const day1 = coreIds(mob({ mobilityCount: 1 }))
+    expect(day0).toEqual(['dead_bug', 'bird_dog', 'side_plank', 'cc_knee_raise'])
+    expect(day1).toEqual(['hollow_hold', 'band_pallof', 'kb_suitcase_hold', 'hanging_knee_raise'])
+  })
+  it('each focus fits your time range', () => {
+    for (const lastFocus of ['hips', 'shoulders', 'hamstrings'] as const) {
+      const p = mob({ lastFocus })
+      expect(p.estimatedMinutes).toBeGreaterThanOrEqual(45)
+      expect(p.estimatedMinutes).toBeLessThanOrEqual(60)
+    }
+  })
+  it('Easy adds 5 s, OK keeps it, Hard takes 5 s off', () => {
+    const h = (rating: 'easy' | 'ok' | 'hard', seconds = 40) => new Map([['dead_bug', { seconds, rating, date: '' }]])
+    expect(progressTimed('dead_bug', 40, h('easy')).seconds).toBe(45)
+    expect(progressTimed('dead_bug', 40, h('ok')).seconds).toBe(40)
+    expect(progressTimed('dead_bug', 40, h('hard')).seconds).toBe(35)
+    expect(progressTimed('dead_bug', 40, new Map()).seconds).toBe(40)
+  })
+  it('easy at the cap moves to the harder version, and stays there', () => {
+    const up = progressTimed('plank', 40, new Map([['plank', { seconds: 60, rating: 'easy' as const, date: '' }]]))
+    expect(up).toMatchObject({ id: 'plank_reach', seconds: 30 })
+    const stays = progressTimed('plank', 40, new Map([['plank_reach', { seconds: 30, rating: 'easy' as const, date: '' }]]))
+    expect(stays).toMatchObject({ id: 'plank_reach', seconds: 35 })
+  })
+  it('the mobility day uses your ratings', () => {
+    const timed = new Map([['dead_bug', { seconds: 40, rating: 'easy' as const, date: '' }]])
+    const item = mob({ mobilityCount: 0, timed }).blocks.find((b) => b.name === 'Core')!.items[0]
+    expect(item).toMatchObject({ exerciseId: 'dead_bug', seconds: 45 })
+  })
+  it('harder versions are never picked or offered directly', () => {
+    const ids = [0, 1, 2, 3].flatMap((n) => coreIds(mob({ mobilityCount: n })))
+    expect(ids.some((id) => EXERCISE_BY_ID.get(id)!.harderOf)).toBe(false)
   })
 })

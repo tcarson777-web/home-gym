@@ -1,6 +1,7 @@
 import { db, getProfile } from './db'
 import { buildRulesPlan, swapOptions } from './planner'
 import type { Performance } from './progression'
+import type { TimedRecord } from './core'
 import type { Plan, PlanItem, Session, SessionType, SetLog } from './types'
 
 /** Monday 00:00 local time of the week containing `d`. */
@@ -72,7 +73,14 @@ export async function buildNextPlan(type: SessionType): Promise<Plan> {
   ])
   const lastStrength = done.filter((s) => s.type === 'strength').sort((a, b) => b.date.localeCompare(a.date))[0]
   const variant = lastStrength?.plan.variant === 'A' ? 'B' : 'A'
-  return buildRulesPlan({ equipment, profile, type, variant, history, pace: workoutPace(done, type) })
+  const mobility = done.filter((s) => s.type === 'mobility').sort((a, b) => b.date.localeCompare(a.date))
+  return buildRulesPlan({
+    equipment, profile, type, variant, history,
+    pace: workoutPace(done, type),
+    timed: timedHistory(done),
+    mobilityCount: mobility.length,
+    lastFocus: mobility[0]?.plan.focus,
+  })
 }
 
 /** Start a session from the plan the user previewed, so what they saw is what they get. */
@@ -109,4 +117,13 @@ export function workoutPace(done: Session[], type: SessionType): number {
   const mid = Math.floor(ratios.length / 2)
   const median = ratios.length % 2 ? ratios[mid] : (ratios[mid - 1] + ratios[mid]) / 2
   return Math.min(1.4, Math.max(0.85, median))
+}
+
+/** Latest Easy / OK / Hard rating for each timed core move, newest session first. */
+export function timedHistory(done: Session[]): Map<string, TimedRecord> {
+  const out = new Map<string, TimedRecord>()
+  for (const s of [...done].sort((a, b) => b.date.localeCompare(a.date))) {
+    for (const [id, r] of Object.entries(s.timedRatings ?? {})) if (!out.has(id)) out.set(id, { ...r, date: s.date })
+  }
+  return out
 }

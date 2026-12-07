@@ -64,6 +64,8 @@ export interface Profile {
 
 export type SessionType = 'strength' | 'mobility'
 
+export type MobilityFocus = 'hips' | 'shoulders' | 'hamstrings'
+
 export type ItemKind = 'reps' | 'time'
 
 export interface PlanItem {
@@ -100,6 +102,7 @@ export interface Plan {
   coachNote?: string
   source: 'rules' | 'ai'
   variant?: 'A' | 'B' // strength day rotation
+  focus?: MobilityFocus // mobility day rotation
 }
 
 export type SessionStatus = 'in_progress' | 'done'
@@ -113,6 +116,8 @@ export interface Session {
   plan: Plan
   bonus: boolean
   notes?: string
+  // Your Easy / OK / Hard rating for timed core moves, by exercise id
+  timedRatings?: Record<string, { seconds: number; rating: 'easy' | 'ok' | 'hard' }>
   // Rest timer end (ms since epoch), saved so it survives reloads and leaving the screen
   restEndsAt?: number | null
   // Items in time-based / checklist blocks that were ticked off: "blockIdx:itemIdx"

@@ -170,6 +170,19 @@ export const FIGURES: Record<string, Pose[]> = {
   }],
 }
 
+// Variations that look close enough to an existing drawing
+const ALIASES: Record<string, string> = {
+  plank_reach: 'plank',
+  side_plank_leg: 'side_plank',
+  dead_bug_long: 'dead_bug',
+  hollow_rock: 'hollow_hold',
+  bird_dog_crunch: 'bird_dog',
+  yoga_half_split: 'mob_hamstring',
+}
+for (const [id, base] of Object.entries(ALIASES)) FIGURES[id] = FIGURES[base]
+FIGURES.yoga_forward_fold = [forwardFold]
+FIGURES.mob_band_passthrough = [{ ...reachUp, front: true, arms: [[[30, 9], [22, 3]], [[50, 9], [58, 3]]], band: [[22, 3], [58, 3]] }]
+
 /** YouTube search for a short how-to video (needs internet). */
 export function howToUrl(name: string): string {
   return `https://www.youtube.com/results?search_query=${encodeURIComponent(`${name} how to`)}`

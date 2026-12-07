@@ -26,6 +26,8 @@ export interface Exercise {
   lowerBody?: boolean
   alternating?: boolean // one side per set: sets alternate Right / Left
   repsBased?: boolean // core move done for reps, not for time
+  harderOf?: string // a progression of this exercise: only reached by progressing, never picked directly
+  timed?: boolean // done for time even though it uses equipment (e.g. a suitcase hold)
   assistable?: boolean // can be done with a band for help (log which sets used it)
   cue: string
 }
@@ -86,6 +88,14 @@ export const EXERCISES: Exercise[] = [
   // Core
   { id: 'lm_rotation', name: 'Landmine rotation', pattern: 'core', loading: 'landmine', requires: ['barbell', 'landmine'], cue: 'Arms long, swing the bar end hip to hip by turning your torso and pivoting your feet. Start light. Reps are per side.' },
   { id: 'cc_knee_raise', name: "Captain's chair knee raise", pattern: 'core', loading: 'bodyweight', requires: ['captains_chair'], repsBased: true, cue: 'Back against the pad, forearms down, curl your knees up toward your chest. No swinging; lower slowly.' },
+  { id: 'band_pallof', name: 'Band Pallof press (hold)', pattern: 'core', loading: 'band', requires: ['band'], timed: true, alternating: true, cue: 'Band anchored at chest height to your side. Press it straight out and hold; don\'t let it twist you. Alternate sides each set.' },
+  { id: 'kb_suitcase_hold', name: 'Suitcase hold', pattern: 'core', loading: 'kettlebell', requires: ['kettlebell'], timed: true, alternating: true, cue: 'Stand tall holding the bell in one hand; don\'t lean toward it. Alternate hands each set. Walk slowly if you like.' },
+  // Harder versions the core exercises progress to
+  { id: 'plank_reach', name: 'Plank with arm reach', pattern: 'core', loading: 'bodyweight', requires: [], alternating: true, harderOf: 'plank', cue: 'Forearm plank; slowly reach one arm forward and back, alternating, without your hips rocking.' },
+  { id: 'side_plank_leg', name: 'Side plank with leg lift', pattern: 'core', loading: 'bodyweight', requires: [], alternating: true, harderOf: 'side_plank', cue: 'Side plank, then raise and hold the top leg. Hips stay high. Alternate sides each set.' },
+  { id: 'dead_bug_long', name: 'Long-lever dead bug', pattern: 'core', loading: 'bodyweight', requires: [], alternating: true, harderOf: 'dead_bug', cue: 'Like a dead bug, but the extended leg stays straight and low. Low back stays pressed down.' },
+  { id: 'hollow_rock', name: 'Hollow rock', pattern: 'core', loading: 'bodyweight', requires: [], harderOf: 'hollow_hold', cue: 'Hold the hollow shape and rock gently from shoulders to hips without losing it.' },
+  { id: 'bird_dog_crunch', name: 'Bird dog with elbow-to-knee', pattern: 'core', loading: 'bodyweight', requires: [], alternating: true, harderOf: 'bird_dog', cue: 'Reach long, then bring elbow and opposite knee together under you. Slow. Alternate sides each set.' },
   { id: 'plank', name: 'Plank', pattern: 'core', loading: 'bodyweight', requires: [], cue: 'Squeeze glutes, ribs down, straight line head to heels.' },
   { id: 'dead_bug', name: 'Dead bug', pattern: 'core', loading: 'bodyweight', requires: [], alternating: true, cue: 'Low back pressed into the floor, slowly extend opposite arm and leg.' },
   { id: 'side_plank', name: 'Side plank', pattern: 'core', loading: 'bodyweight', requires: [], alternating: true, cue: 'Hips high, body straight. Alternate sides each set.' },
@@ -106,6 +116,9 @@ export const EXERCISES: Exercise[] = [
   { id: 'wu_inchworm', name: 'Inchworm', pattern: 'warmup', loading: 'bodyweight', requires: [], cue: 'Walk hands out to a plank and back.' },
   { id: 'wu_arm_circles', name: 'Arm circles & shoulder rolls', pattern: 'warmup', loading: 'bodyweight', requires: [], cue: 'Small to big circles, both directions.' },
   // Yoga
+  { id: 'yoga_forward_fold', name: 'Standing forward fold', pattern: 'yoga', loading: 'bodyweight', requires: [], cue: 'Soft knees, let your head and arms hang. Bend your knees as much as you need.' },
+  { id: 'yoga_half_split', name: 'Half split', pattern: 'yoga', loading: 'bodyweight', requires: [], cue: 'From a low lunge, shift hips back and straighten the front leg; fold over it. Per side.' },
+  { id: 'yoga_thread_needle', name: 'Thread the needle', pattern: 'yoga', loading: 'bodyweight', requires: [], cue: 'On hands and knees, slide one arm under your body and rest that shoulder down. Per side. Ease off if your shoulder complains.' },
   { id: 'yoga_breath', name: 'Seated breathing', pattern: 'yoga', loading: 'bodyweight', requires: [], cue: 'Slow nasal breaths: 4 seconds in, 6 out.' },
   { id: 'yoga_sun_salute', name: 'Sun salutation (slow)', pattern: 'yoga', loading: 'bodyweight', requires: [], cue: 'Move with the breath; repeat continuously.' },
   { id: 'yoga_down_dog', name: 'Downward dog', pattern: 'yoga', loading: 'bodyweight', requires: [], cue: 'Hips high, pedal the heels, long spine.' },
@@ -120,6 +133,8 @@ export const EXERCISES: Exercise[] = [
   { id: 'mob_hamstring', name: 'Hamstring stretch', pattern: 'mobility', loading: 'bodyweight', requires: [], cue: 'Lying down, use a band or towel. Per side.' },
   { id: 'mob_couch', name: 'Couch stretch', pattern: 'mobility', loading: 'bodyweight', requires: [], cue: 'Back knee against a wall, squeeze the glute. Per side.' },
   { id: 'mob_deep_squat', name: 'Deep squat hold', pattern: 'mobility', loading: 'bodyweight', requires: [], cue: 'Hold something for balance, relax into the bottom.' },
+  { id: 'mob_band_passthrough', name: 'Band pass-through', pattern: 'mobility', loading: 'band', requires: ['band'], cue: 'Light band, wide grip, arms straight: slowly take it overhead and behind, then back. Widen the grip if anything pinches.' },
+  { id: 'mob_wall_slide', name: 'Wall slide', pattern: 'mobility', loading: 'bodyweight', requires: [], cue: 'Back and forearms against a wall, slide your arms up and down slowly, keeping contact. Small range is fine.' },
   { id: 'mob_dead_hang', name: 'Dead hang', pattern: 'mobility', loading: 'bodyweight', requires: ['pullup_bar'], cue: 'Relax your shoulders and breathe.' },
 ]
 
@@ -131,3 +146,10 @@ export function canDo(ex: Exercise, caps: Set<Capability>, loadsAvailable: (l: L
   if (isWeighted(ex.loading)) return loadsAvailable(ex.loading)
   return true
 }
+
+// Floor / stretch / core moves are done for time; core moves with repsBased are done for reps.
+const TIMED_PATTERNS: Pattern[] = ['core', 'warmup', 'yoga', 'mobility']
+export const isTimed = (ex: Exercise) => TIMED_PATTERNS.includes(ex.pattern) && !ex.repsBased && (ex.loading === 'bodyweight' || !!ex.timed)
+
+/** base exercise id → its harder version */
+export const HARDER = new Map(EXERCISES.filter((e) => e.harderOf).map((e) => [e.harderOf!, e.id]))

@@ -4,10 +4,11 @@
 // serves as the offline fallback.
 
 import { capabilities, loadsFor, roundDown, type Loading } from './equipment'
-import { canDo, EXERCISES, EXERCISE_BY_ID, type Exercise, type Pattern } from './exercises'
+import { canDo, EXERCISES, EXERCISE_BY_ID, isTimed, type Exercise, type Pattern } from './exercises'
 import { prescribe, type Performance, type Scheme } from './progression'
 import { sessionRange } from './db'
-import type { Equipment, Plan, PlanBlock, PlanItem, Profile, RecoverySignals, SessionType } from './types'
+import { progressTimed, type TimedRecord } from './core'
+import type { Equipment, MobilityFocus, Plan, PlanBlock, PlanItem, Profile, RecoverySignals, SessionType } from './types'
 
 export interface PlanContext {
   equipment: Equipment[]
@@ -18,6 +19,9 @@ export interface PlanContext {
   recovery?: RecoverySignals | null // not used by the rules yet; reserved for Fitbit
   now?: number // for tests; defaults to the current time
   pace?: number // how long your workouts really take vs the estimate (1.1 = 10% longer); from history
+  timed?: Map<string, TimedRecord> // latest Easy/OK/Hard rating per timed core move
+  mobilityCount?: number // mobility days done so far (rotates the core exercises)
+  lastFocus?: MobilityFocus // focus of the last mobility day (rotates the yoga / stretches)
 }
 
 // Movements your injury notes say to avoid (the AI coach will read the notes properly; this is a safety net).
@@ -54,7 +58,7 @@ function makePicker(equipment: Equipment[], excluded: string[] = []) {
       (ex.loading !== 'dumbbell' && ex.loading !== 'kettlebell') ||
       Math.max(0, ...loads(ex.loading)) >= (ex.lowerBody ? MIN_FREE_WEIGHT_LB.lower : MIN_FREE_WEIGHT_LB.upper))
   const pick = (pattern: Pattern, exclude: string[] = []) =>
-    EXERCISES.find((e) => e.pattern === pattern && available(e) && !exclude.includes(e.id))
+    EXERCISES.find((e) => e.pattern === pattern && !e.harderOf && available(e) && !exclude.includes(e.id))
   return { pick, loads, available }
 }
 
@@ -230,8 +234,10 @@ function buildStrength(ctx: PlanContext): Plan {
     if (ex && ctx.variant === 'B' && (p === 'biceps' || p === 'triceps')) ex = pick(p, [...used, ex.id]) ?? ex
     if (!ex) continue
     used.push(ex.id)
-    if (ex.pattern === 'core' && ex.loading === 'bodyweight' && !ex.repsBased) {
-      accessories.push(timeItem(ex.id, ex.id === 'side_plank' ? 30 : 40, { sets: 3, restSec: 45 }))
+    if (ex.pattern === 'core' && isTimed(ex)) {
+      const rx = progressTimed(ex.id, ex.id === 'side_plank' ? 30 : 40, ctx.timed ?? new Map())
+      const base = EXERCISE_BY_ID.get(rx.id)!
+      accessories.push(timeItem(rx.id, rx.seconds, { sets: 3, restSec: 45, cue: rx.note ? `${rx.note} ${base.cue}` : base.cue }))
     } else if (ex.pattern === 'carry') {
       const l = loads(ex.loading)
       accessories.push(timeItem(ex.id, 40, { sets: 3, restSec: 60, targetWeight: l[Math.floor(l.length * 0.6)] }))
@@ -279,7 +285,7 @@ function buildStrength(ctx: PlanContext): Plan {
     }
   }
   if (mins(blocks) < min) {
-    const extra = EXERCISES.find((e) => e.pattern === 'core' && e.loading === 'bodyweight' && !e.repsBased && !used.includes(e.id) && available(e))
+    const extra = EXERCISES.find((e) => e.pattern === 'core' && isTimed(e) && !used.includes(e.id) && available(e))
     if (extra) {
       const item = timeItem(extra.id, extra.id === 'side_plank' ? 30 : 40, { sets: 3, restSec: 45 })
       accessories.push(item)
@@ -306,10 +312,66 @@ function buildStrength(ctx: PlanContext): Plan {
   }
 }
 
+// Mobility days rotate through three focuses; core rotates within four kinds of core work.
+const FOCUS_ORDER: MobilityFocus[] = ['hips', 'shoulders', 'hamstrings']
+export const nextFocus = (last?: MobilityFocus): MobilityFocus =>
+  last ? FOCUS_ORDER[(FOCUS_ORDER.indexOf(last) + 1) % FOCUS_ORDER.length] : 'shoulders'
+
+const FOCUS_LABEL: Record<MobilityFocus, string> = { hips: 'hips', shoulders: 'shoulders & upper back', hamstrings: 'hamstrings & back' }
+
+// [exercise id, seconds per set, start time if it's a core hold]
+const CORE_GROUPS: { name: string; options: [string, number][] }[] = [
+  { name: 'resist arching', options: [['dead_bug', 40], ['hollow_hold', 25], ['plank', 40]] },
+  { name: 'resist twisting', options: [['bird_dog', 40], ['band_pallof', 30]] },
+  { name: 'sideways', options: [['side_plank', 25], ['kb_suitcase_hold', 30]] },
+  { name: 'curl up', options: [['cc_knee_raise', 0], ['hanging_knee_raise', 0]] },
+]
+
 function buildMobility(ctx: PlanContext): Plan {
-  const { available } = makePicker(ctx.equipment, excludedFor(ctx.profile))
+  const { available, loads } = makePicker(ctx.equipment, excludedFor(ctx.profile))
   const has = (id: string) => available(EXERCISE_BY_ID.get(id)!)
   const cardio = ['wu_cardio', 'wu_rope', 'wu_jacks'].find(has)!
+  const focus = nextFocus(ctx.lastFocus)
+  const t = (id: string, secs: number, opts: Partial<PlanItem> = {}) => (has(id) ? [timeItem(id, secs, opts)] : [])
+
+  const flow: Record<MobilityFocus, PlanItem[]> = {
+    hips: [
+      ...t('yoga_sun_salute', 150), ...t('yoga_down_dog', 60), ...t('yoga_low_lunge', 60, { perSide: true }),
+      ...t('yoga_warrior2', 45, { perSide: true }), ...t('yoga_pigeon', 75, { perSide: true }), ...t('yoga_childs', 60),
+    ],
+    shoulders: [
+      ...t('yoga_sun_salute', 150), ...t('yoga_down_dog', 60), ...t('yoga_thread_needle', 45, { perSide: true }),
+      ...(has('mob_band_passthrough') ? t('mob_band_passthrough', 60) : []), ...t('mob_wall_slide', 60), ...t('yoga_childs', 60),
+    ],
+    hamstrings: [
+      ...t('yoga_sun_salute', 150), ...t('yoga_down_dog', 60), ...t('yoga_forward_fold', 60), ...t('yoga_half_split', 45, { perSide: true }),
+      ...t('yoga_triangle', 45, { perSide: true }), ...t('yoga_low_lunge', 45, { perSide: true }), ...t('yoga_childs', 60),
+    ],
+  }
+  const hang = has('mob_dead_hang') ? t('mob_dead_hang', 45, { sets: 2, restSec: 30 }) : []
+  const coolDown: Record<MobilityFocus, PlanItem[]> = {
+    hips: [...t('mob_90_90', 90), ...t('mob_couch', 45, { perSide: true }), ...t('mob_deep_squat', 45), ...hang],
+    shoulders: [...t('mob_thoracic', 45, { perSide: true }), ...t('mob_90_90', 90), ...t('mob_deep_squat', 45), ...hang],
+    hamstrings: [...t('mob_hamstring', 45, { perSide: true }), ...t('mob_deep_squat', 45), ...t('mob_90_90', 90), ...hang],
+  }
+
+  // Core: one exercise from each kind, rotating through the options each mobility day.
+  const idx = ctx.mobilityCount ?? 0
+  const core: PlanItem[] = []
+  for (const group of CORE_GROUPS) {
+    const options = group.options.filter(([id]) => has(id))
+    if (!options.length) continue
+    const [id, secs] = options[idx % options.length]
+    const ex = EXERCISE_BY_ID.get(id)!
+    if (!isTimed(ex)) {
+      core.push({ ...liftItem(ex, 'accessory', ctx, loads(ex.loading)), restSec: 45 })
+      continue
+    }
+    const rx = progressTimed(id, secs, ctx.timed ?? new Map())
+    const cue = EXERCISE_BY_ID.get(rx.id)!.cue
+    core.push(timeItem(rx.id, rx.seconds, { sets: 3, restSec: 20, cue: rx.note ? `${rx.note} ${cue}` : cue }))
+  }
+
   const blocks: PlanBlock[] = [
     {
       name: 'Warm-up',
@@ -322,46 +384,30 @@ function buildMobility(ctx: PlanContext): Plan {
         timeItem('yoga_sun_salute', 120),
       ],
     },
-    {
-      name: 'Yoga flow',
-      items: [
-        timeItem('yoga_sun_salute', 150),
-        timeItem('yoga_down_dog', 60),
-        timeItem('yoga_low_lunge', 60, { perSide: true }),
-        timeItem('yoga_warrior2', 45, { perSide: true }),
-        timeItem('yoga_triangle', 45, { perSide: true }),
-        timeItem('yoga_pigeon', 75, { perSide: true }),
-        timeItem('yoga_childs', 60),
-      ],
-    },
-    {
-      name: 'Core',
-      items: [
-        timeItem('dead_bug', 40, { sets: 3, restSec: 20 }),
-        timeItem('bird_dog', 40, { sets: 3, restSec: 20 }),
-        timeItem('side_plank', 25, { sets: 3, restSec: 20 }),
-        timeItem('hollow_hold', 25, { sets: 3, restSec: 30 }),
-      ],
-    },
-    {
-      name: 'Mobility & cool-down',
-      items: [
-        timeItem('mob_90_90', 90),
-        timeItem('mob_thoracic', 45, { perSide: true }),
-        timeItem('mob_couch', 45, { perSide: true }),
-        timeItem('mob_hamstring', 45, { perSide: true }),
-        timeItem(has('mob_dead_hang') ? 'mob_dead_hang' : 'mob_deep_squat', 45, { sets: 2, restSec: 30 }),
-        timeItem('yoga_childs', 60),
-      ],
-    },
+    { name: `Yoga flow — ${FOCUS_LABEL[focus]}`, items: flow[focus] },
+    { name: 'Core', items: core },
+    { name: 'Mobility & cool-down', items: coolDown[focus] },
   ]
-  // Conditioning before the cool-down, if it fits your time range.
   const mins = (bl: PlanBlock[]) => Math.round(estimateMinutes(bl) * (ctx.pace ?? 1))
+  // Short of your minimum time? Hold the stretches longer (+15 s at a time, up to +45 s).
+  const stretches = [...flow[focus], ...coolDown[focus]]
+  for (let extra = 0; extra < 45 && mins(blocks) < sessionRange(ctx.profile).min; extra += 15) {
+    for (const it of stretches) it.seconds = (it.seconds ?? 0) + 15
+  }
+  // Conditioning before the cool-down, if it fits your time range.
   if (finisherOn(ctx.profile) && has('cardio_intervals')) {
     const withFinisher = [...blocks.slice(0, -1), { name: 'Conditioning', items: [finisherItem()] }, blocks[blocks.length - 1]]
     if (mins(withFinisher) <= sessionRange(ctx.profile).max) blocks.splice(0, blocks.length, ...withFinisher)
   }
-  return { title: 'Yoga, core & mobility', type: 'mobility', estimatedMinutes: mins(blocks), rawMinutes: estimateMinutes(blocks), blocks, source: 'rules' }
+  return {
+    title: `Yoga, core & mobility: ${FOCUS_LABEL[focus]}`,
+    type: 'mobility',
+    focus,
+    estimatedMinutes: mins(blocks),
+    rawMinutes: estimateMinutes(blocks),
+    blocks,
+    source: 'rules',
+  }
 }
 
 export function buildRulesPlan(ctx: PlanContext): Plan {
@@ -379,8 +425,6 @@ export function buildRulesPlan(ctx: PlanContext): Plan {
 
 // Patterns that count as the same "slot" when swapping.
 const SWAP_GROUPS: Pattern[][] = [['hpull', 'vpull']]
-// Floor / stretch moves are done for time; everything else for reps.
-const TIMED_PATTERNS: Pattern[] = ['core', 'warmup', 'yoga', 'mobility']
 
 /**
  * Exercises that could replace `item` today: same movement type, fits your equipment,
@@ -392,10 +436,10 @@ export function swapOptions(item: PlanItem, blockName: string, ctx: PlanContext,
   const { available, loads } = makePicker(ctx.equipment, excludedFor(ctx.profile))
   const patterns = SWAP_GROUPS.find((g) => g.includes(ex.pattern)) ?? [ex.pattern]
   const role: Role = item.isMainLift ? 'main' : blockName === 'Main lifts' ? 'secondary' : 'accessory'
-  return EXERCISES.filter((e) => patterns.includes(e.pattern) && e.id !== ex.id && !inPlan.has(e.id) && available(e))
+  return EXERCISES.filter((e) => patterns.includes(e.pattern) && !e.harderOf && e.id !== ex.id && !inPlan.has(e.id) && available(e))
     .slice(0, 8)
     .map((e) => {
-      const timed = TIMED_PATTERNS.includes(e.pattern) && e.loading === 'bodyweight' && !e.repsBased
+      const timed = isTimed(e)
       const next = timed
         ? timeItem(e.id, item.seconds ?? 40, { sets: item.sets, restSec: item.restSec, perSide: /per side/i.test(e.cue) })
         : e.pattern === 'carry'

@@ -8,6 +8,7 @@ import { EXERCISE_BY_ID } from '../lib/exercises'
 import { fmtTime as fmt, repsLabel } from '../lib/format'
 import Figure from '../components/Figure'
 import SwapSheet from '../components/SwapSheet'
+import type { CoreRating } from '../lib/core'
 import { excludeExercise, getSwapOptions } from '../lib/schedule'
 import { FIGURES, howToUrl } from '../lib/figures'
 import { EFFORT_OPTIONS, type Equipment, type PlanItem, type Session, type SetLog } from '../lib/types'
@@ -121,6 +122,11 @@ export default function WorkoutScreen({ sessionId, onClose }: { sessionId: numbe
   const started = (b: number, i: number) =>
     (setsByItem.get(key(b, i))?.length ?? 0) > 0 || s.checked.some((c) => c.startsWith(`${key(b, i)}:`))
 
+  async function rateTimed(item: PlanItem, rating: CoreRating) {
+    const timedRatings = { ...(s.timedRatings ?? {}), [item.exerciseId]: { seconds: item.seconds ?? 0, rating } }
+    await db.sessions.update(sessionId, { timedRatings })
+  }
+
   async function replaceItem(b: number, i: number, item: PlanItem) {
     await db.transaction('rw', db.sessions, async () => {
       const cur = await db.sessions.get(sessionId)
@@ -207,6 +213,8 @@ export default function WorkoutScreen({ sessionId, onClose }: { sessionId: numbe
                     onToggle={(n) => toggleCheck(b, i, n)}
                     onAllDone={() => autoFollow()}
                     expanded={isActive}
+                    rating={s.timedRatings?.[it.exerciseId]?.rating}
+                    onRate={EXERCISE_BY_ID.get(it.exerciseId)?.pattern === 'core' ? (rating) => rateTimed(it, rating) : undefined}
                   />
                 ) : (
                   <RepsItem
@@ -406,12 +414,14 @@ function buildPhases(item: PlanItem, todo: number[]): Phase[] {
   return phases
 }
 
-function TimeItem({ item, checked, onToggle, onAllDone, expanded }: {
+function TimeItem({ item, checked, onToggle, onAllDone, expanded, rating, onRate }: {
   item: PlanItem
   checked: (n: number) => boolean
   onToggle: (n: number) => void
   onAllDone: () => void
   expanded: boolean
+  rating?: CoreRating
+  onRate?: (rating: CoreRating) => void // core holds: Easy / OK / Hard sets next time's length
 }) {
   // The whole sequence runs from one tap: beep = go, double beep = rest, triple beep = finished.
   const [run, setRun] = useState<{ startedAt: number; phases: Phase[] } | null>(null)
@@ -482,6 +492,18 @@ function TimeItem({ item, checked, onToggle, onAllDone, expanded }: {
           ▶ Start {todo.length > 1 ? `all ${todo.length} sets` : ''} · {fmt(totalSecs)}
           {todo.length > 1 && item.restSec > 0 ? ` (incl. ${item.restSec}s rests)` : ''}
         </button>
+      )}
+      {onRate && todo.length === 0 && (
+        <div className="stack" style={{ gap: 6 }}>
+          <p className="muted small">How was it? (sets next time's hold)</p>
+          <div className="chips">
+            {(['easy', 'ok', 'hard'] as const).map((r) => (
+              <button key={r} className={rating === r ? 'on' : ''} onClick={() => onRate(r)}>
+                {r === 'easy' ? 'Easy (+5 s)' : r === 'ok' ? 'OK' : 'Hard (−5 s)'}
+              </button>
+            ))}
+          </div>
+        </div>
       )}
       {phase && (
         <div className={`interval ${phase.kind}`}>
