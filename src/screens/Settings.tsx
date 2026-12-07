@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import { daysAgo, saveBackupFile } from '../lib/backup'
 import { db, DEFAULT_PROFILE, importBackup } from '../lib/db'
 import { EXERCISE_BY_ID } from '../lib/exercises'
+import { avoidedByInjuries, finisherOn } from '../lib/planner'
 import type { Experience, Profile } from '../lib/types'
 
 const EXPERIENCE: { value: Experience; label: string }[] = [
@@ -73,7 +74,20 @@ export default function SettingsScreen() {
           Injuries or movements to avoid
           <textarea className="input" placeholder="e.g. left shoulder gets cranky overhead" value={p.injuries} onChange={(e) => set({ injuries: e.target.value })} />
         </label>
-        <p className="muted small">The AI coach (next version) will use these. The built-in planner can't read free text, so it won't avoid movements yet — swap them yourself for now.</p>
+        <p className="muted small">
+          The AI coach (coming later) will read these properly. For now the planner only picks up a few keywords
+          {avoidedByInjuries(p).length > 0 && (
+            <> — it's avoiding: <b>{avoidedByInjuries(p).map((id) => EXERCISE_BY_ID.get(id)?.name).join(', ')}</b></>
+          )}
+          . Remove anything else that bothers you with ⇄ in the workout preview.
+        </p>
+        <label className="row" style={{ minHeight: 48 }}>
+          <input type="checkbox" style={{ width: 24, height: 24 }} checked={finisherOn(p)} onChange={(e) => set({ finisher: e.target.checked })} />
+          <span>
+            Add a short rower / elliptical finisher when there's time
+            <span className="muted small" style={{ display: 'block' }}>6 × (20 s hard, 40 s easy). Helps conditioning and fat loss a little.</span>
+          </span>
+        </label>
         <div className="row">
           <label className="field grow">
             Shortest session (min)

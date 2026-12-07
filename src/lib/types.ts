@@ -7,6 +7,7 @@ export type EquipmentKind =
   | 'barbell'
   | 'plates'
   | 'landmine'
+  | 'roman_chair'
   | 'kettlebells'
   | 'bench'
   | 'rack'
@@ -57,6 +58,7 @@ export interface Profile {
   sessionMaxMinutes?: number // longest acceptable session (missing in older saved profiles)
   warmupMinutes: number
   sessionsPerWeek: number
+  finisher?: boolean // short rower/elliptical intervals when there's time (default: on if goals mention fat loss)
   excludedExercises?: string[] // exercise ids you never want suggested
 }
 
@@ -78,6 +80,7 @@ export interface PlanItem {
   restSec: number
   cue?: string
   isMainLift?: boolean
+  extraSet?: boolean // the first lift's bonus set for experienced lifters; first thing trimmed when short on time
   superset?: string // e.g. "A1" / "A2": alternate sets with the item sharing the letter
   swappedFrom?: string // name of the exercise this replaced for today
   skipped?: boolean // skipped for today only
@@ -91,7 +94,8 @@ export interface PlanBlock {
 export interface Plan {
   title: string
   type: SessionType
-  estimatedMinutes: number
+  estimatedMinutes: number // adjusted for how long your workouts really take
+  rawMinutes?: number // the planner's own estimate, before that adjustment
   blocks: PlanBlock[]
   coachNote?: string
   source: 'rules' | 'ai'

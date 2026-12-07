@@ -17,7 +17,20 @@ export interface PlanContext {
   history: Map<string, Performance[]> // exerciseId -> performances, newest first
   recovery?: RecoverySignals | null // not used by the rules yet; reserved for Fitbit
   now?: number // for tests; defaults to the current time
+  pace?: number // how long your workouts really take vs the estimate (1.1 = 10% longer); from history
 }
+
+// Movements your injury notes say to avoid (the AI coach will read the notes properly; this is a safety net).
+const INJURY_RULES: [RegExp, string[]][] = [[/\bdips?\b/i, ['bench_dip']]]
+
+export function avoidedByInjuries(profile: Profile): string[] {
+  return INJURY_RULES.filter(([re]) => re.test(profile.injuries ?? '')).flatMap(([, ids]) => ids)
+}
+
+const excludedFor = (profile: Profile) => [...(profile.excludedExercises ?? []), ...avoidedByInjuries(profile)]
+
+// Short conditioning at the end when there's room: on by default if your goals mention fat loss.
+export const finisherOn = (profile: Profile) => profile.finisher ?? /fat|weight|lean|cardio|condition/i.test(profile.goals ?? '')
 
 // Carries are pointless with light weights: require at least this per hand.
 const MIN_CARRY_LB = 35
@@ -165,9 +178,15 @@ function pairSupersets(items: PlanItem[]) {
   items.splice(0, items.length, ...ordered)
 }
 
+function finisherItem(): PlanItem {
+  return timeItem('cardio_intervals', 20, { sets: 6, restSec: 40, cue: '6 rounds: 20 s hard, 40 s easy (keep moving during "rest"). Hard = breathing heavily, can\'t talk.' })
+}
+
 function buildStrength(ctx: PlanContext): Plan {
-  const { pick, loads, available } = makePicker(ctx.equipment, ctx.profile.excludedExercises)
+  const { pick, loads, available } = makePicker(ctx.equipment, excludedFor(ctx.profile))
   const notes: string[] = []
+  // Estimates scaled by how long your workouts really take.
+  const mins = (bl: PlanBlock[]) => Math.round(estimateMinutes(bl) * (ctx.pace ?? 1))
   const patterns: Pattern[] = ctx.variant === 'A' ? ['squat', 'hpush', 'hpull'] : ['hinge', 'vpush', 'vpull']
 
   const mains: PlanItem[] = []
@@ -181,7 +200,9 @@ function buildStrength(ctx: PlanContext): Plan {
     }
     used.push(ex.id)
     const extra = i === 0 && (ctx.profile.experience === '1to3' || ctx.profile.experience === 'over3') ? 1 : 0
-    mains.push(liftItem(ex, 'main', ctx, loads(ex.loading), extra))
+    const item = liftItem(ex, 'main', ctx, loads(ex.loading), extra)
+    if (extra) item.extraSet = true
+    mains.push(item)
   })
 
   // Train a squat AND a hinge every strength day, so each leg pattern gets 2 sessions a week:
@@ -209,7 +230,7 @@ function buildStrength(ctx: PlanContext): Plan {
     if (ex && ctx.variant === 'B' && (p === 'biceps' || p === 'triceps')) ex = pick(p, [...used, ex.id]) ?? ex
     if (!ex) continue
     used.push(ex.id)
-    if (ex.pattern === 'core' && ex.loading === 'bodyweight' && ex.id !== 'hanging_knee_raise') {
+    if (ex.pattern === 'core' && ex.loading === 'bodyweight' && !ex.repsBased) {
       accessories.push(timeItem(ex.id, ex.id === 'side_plank' ? 30 : 40, { sets: 3, restSec: 45 }))
     } else if (ex.pattern === 'carry') {
       const l = loads(ex.loading)
@@ -225,46 +246,60 @@ function buildStrength(ctx: PlanContext): Plan {
   // Rep-based accessories are paired into supersets first, which saves most of the rest time.
   const { min, max: budget } = sessionRange(ctx.profile)
   pairSupersets(accessories)
-  // Still over? Drop in this order: carry, triceps, biceps, single-leg. Core stays.
-  for (const pattern of ['carry', 'triceps', 'biceps', 'single_leg'] as Pattern[]) {
+  // Over? First drop the bonus set on the first lift, then accessories.
+  const bonusSet = mains.find((m) => m.extraSet)
+  if (bonusSet && mins(blocks) > budget) {
+    bonusSet.sets--
+    bonusSet.extraSet = false
+  }
+  // Still over? Drop in this order: carry, triceps, core (the mobility day has plenty), biceps, single-leg.
+  for (const pattern of ['carry', 'triceps', 'core', 'biceps', 'single_leg'] as Pattern[]) {
     const idx = accessories.findIndex((it) => EXERCISE_BY_ID.get(it.exerciseId)?.pattern === pattern)
-    if (estimateMinutes(blocks) > budget && idx >= 0 && accessories.length > 1) {
+    if (mins(blocks) > budget && idx >= 0 && accessories.length > 1) {
       accessories.splice(idx, 1)
       pairSupersets(accessories)
     }
   }
-  while (estimateMinutes(blocks) > budget && accessories.length > 1) {
+  while (mins(blocks) > budget && accessories.length > 1) {
     accessories.pop()
     pairSupersets(accessories)
   }
-  for (const it of [...accessories].reverse()) if (estimateMinutes(blocks) > budget && it.sets > 2) it.sets--
+  for (const it of [...accessories].reverse()) if (mins(blocks) > budget && it.sets > 2) it.sets--
   const lastMain = mains[mains.length - 1]
-  if (lastMain && estimateMinutes(blocks) > budget && lastMain.sets > 2) lastMain.sets--
+  if (lastMain && mins(blocks) > budget && lastMain.sets > 2) lastMain.sets--
 
   // Under the shortest time? Add accessory sets, then an extra core exercise.
   for (const it of accessories) {
-    while (estimateMinutes(blocks) < min && it.sets < 3) {
+    while (mins(blocks) < min && it.sets < 3) {
       it.sets++
-      if (estimateMinutes(blocks) > budget) {
+      if (mins(blocks) > budget) {
         it.sets--
         break
       }
     }
   }
-  if (estimateMinutes(blocks) < min) {
-    const extra = pick('core', [...used, 'hanging_knee_raise', 'lm_rotation'])
+  if (mins(blocks) < min) {
+    const extra = EXERCISES.find((e) => e.pattern === 'core' && e.loading === 'bodyweight' && !e.repsBased && !used.includes(e.id) && available(e))
     if (extra) {
       const item = timeItem(extra.id, extra.id === 'side_plank' ? 30 : 40, { sets: 3, restSec: 45 })
       accessories.push(item)
-      if (estimateMinutes(blocks) > budget) accessories.pop()
+      if (mins(blocks) > budget) accessories.pop()
     }
+  }
+
+  // Conditioning finisher if it still fits.
+  const fin = finisherOn(ctx.profile) && available(EXERCISE_BY_ID.get('cardio_intervals')!) ? finisherItem() : null
+  if (fin) {
+    blocks.push({ name: 'Finisher', items: [fin] })
+    if (mins(blocks) > budget) blocks.pop()
   }
 
   return {
     title: `Strength ${ctx.variant}: ${mains.map((m) => m.name.replace(/^(Barbell|Dumbbell|Kettlebell) /, '')).join(' · ')}`,
     type: 'strength',
     variant: ctx.variant,
-    estimatedMinutes: estimateMinutes(blocks),
+    estimatedMinutes: mins(blocks),
+    rawMinutes: estimateMinutes(blocks),
     blocks,
     coachNote: notes.join(' ') || undefined,
     source: 'rules',
@@ -272,7 +307,7 @@ function buildStrength(ctx: PlanContext): Plan {
 }
 
 function buildMobility(ctx: PlanContext): Plan {
-  const { available } = makePicker(ctx.equipment, ctx.profile.excludedExercises)
+  const { available } = makePicker(ctx.equipment, excludedFor(ctx.profile))
   const has = (id: string) => available(EXERCISE_BY_ID.get(id)!)
   const cardio = ['wu_cardio', 'wu_rope', 'wu_jacks'].find(has)!
   const blocks: PlanBlock[] = [
@@ -320,17 +355,24 @@ function buildMobility(ctx: PlanContext): Plan {
       ],
     },
   ]
-  return { title: 'Yoga, core & mobility', type: 'mobility', estimatedMinutes: estimateMinutes(blocks), blocks, source: 'rules' }
+  // Conditioning before the cool-down, if it fits your time range.
+  const mins = (bl: PlanBlock[]) => Math.round(estimateMinutes(bl) * (ctx.pace ?? 1))
+  if (finisherOn(ctx.profile) && has('cardio_intervals')) {
+    const withFinisher = [...blocks.slice(0, -1), { name: 'Conditioning', items: [finisherItem()] }, blocks[blocks.length - 1]]
+    if (mins(withFinisher) <= sessionRange(ctx.profile).max) blocks.splice(0, blocks.length, ...withFinisher)
+  }
+  return { title: 'Yoga, core & mobility', type: 'mobility', estimatedMinutes: mins(blocks), rawMinutes: estimateMinutes(blocks), blocks, source: 'rules' }
 }
 
 export function buildRulesPlan(ctx: PlanContext): Plan {
   const plan = ctx.type === 'mobility' ? buildMobility(ctx) : buildStrength(ctx)
   // Warm-up and mobility moves are fixed lists, so remove anything you've excluded here.
-  const excluded = new Set(ctx.profile.excludedExercises ?? [])
+  const excluded = new Set(excludedFor(ctx.profile))
   if (excluded.size) {
     for (const b of plan.blocks) b.items = b.items.filter((it) => !excluded.has(it.exerciseId))
     plan.blocks = plan.blocks.filter((b) => b.items.length > 0)
-    plan.estimatedMinutes = estimateMinutes(plan.blocks)
+    plan.rawMinutes = estimateMinutes(plan.blocks)
+    plan.estimatedMinutes = Math.round(plan.rawMinutes * (ctx.pace ?? 1))
   }
   return plan
 }
@@ -347,13 +389,13 @@ const TIMED_PATTERNS: Pattern[] = ['core', 'warmup', 'yoga', 'mobility']
 export function swapOptions(item: PlanItem, blockName: string, ctx: PlanContext, inPlan: Set<string>): PlanItem[] {
   const ex = EXERCISE_BY_ID.get(item.exerciseId)
   if (!ex) return []
-  const { available, loads } = makePicker(ctx.equipment, ctx.profile.excludedExercises)
+  const { available, loads } = makePicker(ctx.equipment, excludedFor(ctx.profile))
   const patterns = SWAP_GROUPS.find((g) => g.includes(ex.pattern)) ?? [ex.pattern]
   const role: Role = item.isMainLift ? 'main' : blockName === 'Main lifts' ? 'secondary' : 'accessory'
   return EXERCISES.filter((e) => patterns.includes(e.pattern) && e.id !== ex.id && !inPlan.has(e.id) && available(e))
     .slice(0, 8)
     .map((e) => {
-      const timed = TIMED_PATTERNS.includes(e.pattern) && e.loading === 'bodyweight' && e.id !== 'hanging_knee_raise'
+      const timed = TIMED_PATTERNS.includes(e.pattern) && e.loading === 'bodyweight' && !e.repsBased
       const next = timed
         ? timeItem(e.id, item.seconds ?? 40, { sets: item.sets, restSec: item.restSec, perSide: /per side/i.test(e.cue) })
         : e.pattern === 'carry'

@@ -72,7 +72,7 @@ export async function buildNextPlan(type: SessionType): Promise<Plan> {
   ])
   const lastStrength = done.filter((s) => s.type === 'strength').sort((a, b) => b.date.localeCompare(a.date))[0]
   const variant = lastStrength?.plan.variant === 'A' ? 'B' : 'A'
-  return buildRulesPlan({ equipment, profile, type, variant, history })
+  return buildRulesPlan({ equipment, profile, type, variant, history, pace: workoutPace(done, type) })
 }
 
 /** Start a session from the plan the user previewed, so what they saw is what they get. */
@@ -92,4 +92,21 @@ export async function getSwapOptions(plan: Plan, blockIdx: number, itemIdx: numb
 export async function excludeExercise(exerciseId: string) {
   const p = await getProfile()
   await db.profile.put({ ...p, excludedExercises: [...new Set([...(p.excludedExercises ?? []), exerciseId])] })
+}
+
+/**
+ * How long your recent workouts of this type really took vs the planner's estimate
+ * (median of the last 4; needs at least 2). 1.1 = they run about 10% longer.
+ */
+export function workoutPace(done: Session[], type: SessionType): number {
+  const ratios = done
+    .filter((s) => s.type === type && s.finishedAt && (s.plan.rawMinutes ?? s.plan.estimatedMinutes) > 0)
+    .sort((a, b) => b.date.localeCompare(a.date))
+    .slice(0, 4)
+    .map((s) => (new Date(s.finishedAt!).getTime() - new Date(s.date).getTime()) / 60000 / (s.plan.rawMinutes ?? s.plan.estimatedMinutes))
+    .sort((a, b) => a - b)
+  if (ratios.length < 2) return 1
+  const mid = Math.floor(ratios.length / 2)
+  const median = ratios.length % 2 ? ratios[mid] : (ratios[mid - 1] + ratios[mid]) / 2
+  return Math.min(1.4, Math.max(0.85, median))
 }

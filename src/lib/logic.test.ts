@@ -4,11 +4,11 @@ import { repsLabel } from './format'
 import { barbellLoads, capabilities, describePlates, dumbbellLoads, landmineLoads, loadsFor, parseList, platesFor } from './equipment'
 import { equipmentUsage, guessKind } from './usage'
 import { canDo, EXERCISE_BY_ID } from './exercises'
-import { buildRulesPlan, estimateMinutes, swapOptions, type PlanContext } from './planner'
+import { avoidedByInjuries, buildRulesPlan, estimateMinutes, swapOptions, type PlanContext } from './planner'
 import { prescribe, type Performance } from './progression'
 import type { Equipment, Profile, Session, SetLog } from './types'
 import { DEFAULT_PROFILE, sessionRange } from './db'
-import { weekStatus } from './schedule'
+import { weekStatus, workoutPace } from './schedule'
 
 const garage: Equipment[] = [
   { kind: 'barbell', name: 'Bar', barWeight: 45 },
@@ -374,7 +374,7 @@ describe('swap options', () => {
     const core = plan.blocks[2].items.find((i) => EXERCISE_BY_ID.get(i.exerciseId)!.pattern === 'core')!
     const opts = swapOptions(core, 'Accessories', ctx, inPlan)
     expect(opts.length).toBeGreaterThan(0)
-    expect(opts.filter((o) => o.exerciseId !== 'hanging_knee_raise').every((o) => o.kind === 'time')).toBe(true)
+    expect(opts.filter((o) => !EXERCISE_BY_ID.get(o.exerciseId)!.repsBased).every((o) => o.kind === 'time')).toBe(true)
   })
   it('skipped exercises are left out of the time estimate', () => {
     const blocks = plan.blocks.map((b) => ({ ...b, items: b.items.map((it) => ({ ...it, skipped: true })) }))
@@ -421,5 +421,64 @@ describe('backup reminder', () => {
   it('"Later" hides it until the snooze ends', () => {
     expect(backupStatus([done('2026-11-14T10:00:00Z')], undefined, '2026-11-17T12:00:00Z', now).remind).toBe(false)
     expect(backupStatus([done('2026-11-14T10:00:00Z')], undefined, '2026-11-14T12:00:00Z', now).remind).toBe(true)
+  })
+})
+
+describe('review fixes', () => {
+  const lm = EXERCISE_BY_ID.get('lm_rotation')!
+  const set = (weight: number, reps: number): SetLog => ({ sessionId: 1, exerciseId: 'lm_rotation', exerciseName: 'LM', blockIdx: 2, itemIdx: 0, setIdx: 0, weight, reps, rpe: 7.5, loggedAt: '' })
+
+  it('never eases back to 0 lb on light weights', () => {
+    const rx = prescribe(lm, { sets: 2, reps: 8, repsMax: 12 }, [perf([set(10, 12)], daysAgo(35))], [0, 10, 20, 25])
+    expect(rx.targetWeight).toBe(10)
+    expect(rx.note).toMatch(/same weight/)
+  })
+  it('a 3-week gap is normal now; only 4+ weeks counts as a break', () => {
+    const dl = EXERCISE_BY_ID.get('bb_deadlift')!
+    const s = (w: number): SetLog => ({ ...set(w, 5), exerciseId: 'bb_deadlift', rpe: 8 })
+    expect(prescribe(dl, { sets: 3, reps: 5 }, [perf([s(135), s(135), s(135)], daysAgo(23))], barbellLoads(garage)).targetWeight).toBe(145)
+  })
+  it('injury notes mentioning dips rule out bench dips everywhere', () => {
+    const profile = { ...DEFAULT_PROFILE, injuries: 'Old shoulder injury. Dips hurt my shoulders.' }
+    expect(avoidedByInjuries(profile)).toEqual(['bench_dip'])
+    const eq: Equipment[] = [{ kind: 'bench', name: 'Bench' }, { kind: 'pullup_bar', name: 'Bar' }]
+    for (const v of ['A', 'B'] as const) {
+      const ids = buildRulesPlan({ equipment: eq, profile, type: 'strength', variant: v, history: new Map() }).blocks.flatMap((b) => b.items.map((i) => i.exerciseId))
+      expect(ids).not.toContain('bench_dip')
+    }
+  })
+  it('time estimates follow your real pace (median of recent workouts, clamped)', () => {
+    const w = (est: number, actual: number, day: number): Session => ({
+      date: new Date(Date.UTC(2026, 10, day)).toISOString(), finishedAt: new Date(Date.UTC(2026, 10, day) + actual * 60000).toISOString(),
+      type: 'strength', status: 'done', plan: { estimatedMinutes: est } as never, bonus: false, checked: [],
+    })
+    expect(workoutPace([w(59, 74, 10), w(55, 63, 19), w(57, 63, 3)], 'strength')).toBeCloseTo(63 / 55, 2)
+    expect(workoutPace([w(59, 74, 10)], 'strength')).toBe(1) // not enough data
+    expect(workoutPace([w(30, 90, 1), w(30, 90, 2)], 'strength')).toBe(1.4)
+  })
+  it('when slow, the bonus squat set goes before lunges or arms', () => {
+    const profile = { ...DEFAULT_PROFILE, experience: 'over3' as const }
+    const fast = buildRulesPlan({ equipment: garage, profile: { ...profile, sessionMaxMinutes: 75 }, type: 'strength', variant: 'A', history: new Map(), pace: 1 })
+    const slow = buildRulesPlan({ equipment: garage, profile, type: 'strength', variant: 'A', history: new Map(), pace: 1.12 })
+    expect(fast.blocks[1].items[0].sets).toBe(4)
+    expect(slow.blocks[1].items[0].sets).toBe(3)
+    expect(slow.estimatedMinutes).toBeLessThanOrEqual(60)
+    expect(slow.estimatedMinutes).toBeGreaterThan(slow.rawMinutes!)
+  })
+  it("captain's chair knee raises are used for core and done for reps", () => {
+    const eq: Equipment[] = [...garage, { kind: 'roman_chair', name: 'Roman chair' }]
+    const b = buildRulesPlan({ equipment: eq, profile: DEFAULT_PROFILE, type: 'strength', variant: 'B', history: new Map() })
+    const kr = b.blocks.flatMap((x) => x.items).find((i) => i.exerciseId === 'cc_knee_raise')!
+    expect(kr.kind).toBe('reps')
+    expect(guessKind({ kind: 'other', name: 'Roman chair ' })).toBe('roman_chair')
+  })
+  it('finisher: added to mobility day when goals mention fat loss and there is a rower; can be switched off', () => {
+    const eq: Equipment[] = [...garage, { kind: 'cardio_machine', name: 'Rower' }]
+    const on = { ...DEFAULT_PROFILE, goals: 'Build strength, reduce body fat a bit' }
+    const mob = buildRulesPlan({ equipment: eq, profile: on, type: 'mobility', variant: 'A', history: new Map() })
+    expect(mob.blocks.map((b) => b.name)).toContain('Conditioning')
+    expect(mob.estimatedMinutes).toBeLessThanOrEqual(60)
+    const off = buildRulesPlan({ equipment: eq, profile: { ...on, finisher: false }, type: 'mobility', variant: 'A', history: new Map() })
+    expect(off.blocks.map((b) => b.name)).not.toContain('Conditioning')
   })
 })

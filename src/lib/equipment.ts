@@ -17,6 +17,7 @@ export type Capability =
   | 'rings'
   | 'jump_rope'
   | 'cardio'
+  | 'captains_chair'
 
 export const KIND_INFO: Record<EquipmentKind, { label: string; emoji: string; provides: Capability[] }> = {
   adjustable_dumbbells: { label: 'Adjustable dumbbells', emoji: '🏋️', provides: ['dumbbell'] },
@@ -24,6 +25,7 @@ export const KIND_INFO: Record<EquipmentKind, { label: string; emoji: string; pr
   barbell: { label: 'Barbell', emoji: '➖', provides: ['barbell'] },
   plates: { label: 'Weight plates', emoji: '⚫', provides: ['plates'] },
   landmine: { label: 'Landmine attachment', emoji: '📐', provides: ['landmine'] },
+  roman_chair: { label: "Roman chair / captain's chair", emoji: '🪜', provides: ['captains_chair'] },
   kettlebells: { label: 'Kettlebells', emoji: '🔔', provides: ['kettlebell'] },
   bench: { label: 'Bench', emoji: '🪑', provides: ['bench'] },
   rack: { label: 'Squat rack / stands', emoji: '🏗️', provides: ['rack'] },

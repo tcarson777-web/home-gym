@@ -23,7 +23,7 @@ export interface Prescription {
 }
 
 const TOP_EFFORT = 10
-const BREAK_DAYS = 21 // longer than this since last time = ease back in
+const BREAK_DAYS = 28 // longer than this since last time = ease back in
 const DAY_MS = 86_400_000
 
 /** Sets that count: warm-up sets are logged but never judged. */
@@ -79,6 +79,10 @@ export function prescribe(ex: Exercise, scheme: Scheme, history: Performance[], 
     const weeks = Math.round(daysAway / 7)
     if (weighted && lastWeight != null) {
       const target = roundDown(lastWeight * 0.9, loads) ?? Math.round((lastWeight * 0.9) / 5) * 5
+      // Light weights (or big plate jumps) can't step down ~10%: keep the weight, ease off on effort instead.
+      if (target <= 0 || target < lastWeight * 0.8) {
+        return { targetWeight: lastWeight, reps: scheme.reps, repsMax: scheme.repsMax, note: `${weeks} weeks since you last did this — same weight (${lastWeight} lb), but leave a few reps in the tank today.` }
+      }
       return { targetWeight: target, reps: scheme.reps, repsMax: scheme.repsMax, note: `${weeks} weeks since you last did this — easing back in at ~90% (${target} lb). It'll come back fast.` }
     }
     return { reps: scheme.reps, repsMax: scheme.repsMax, note: `${weeks} weeks since you last did this — take it easy today and leave a few reps in the tank.` }
@@ -143,7 +147,8 @@ export function prescribe(ex: Exercise, scheme: Scheme, history: Performance[], 
     const jump = ex.lowerBody ? 10 : 5
     let target = roundDown(lastWeight + jump, loads) ?? lastWeight + jump
     if (target <= lastWeight) target = nextUp(lastWeight, loads) ?? lastWeight
-    if (target > lastWeight + 2 * jump) {
+    // Plates can only make a big jump (e.g. +20 when +10 is planned): too risky, hold instead.
+    if (target > lastWeight + 1.5 * jump) {
       return { targetWeight: lastWeight, reps: scheme.reps, note: `Ready to add weight, but your plates jump from ${lastWeight} to ${target} lb. Stay at ${lastWeight} and add smaller plates to your equipment list.` }
     }
     if (target === lastWeight) {
@@ -164,6 +169,9 @@ export function prescribe(ex: Exercise, scheme: Scheme, history: Performance[], 
       return { targetWeight: lastWeight, reps: Math.max(1, scheme.reps - 2), note: `Two tough sessions at ${lastWeight} lb, but your plates can't make a small step down. Do ${scheme.reps - 2} reps per set today.` }
     }
     return { targetWeight: target, reps: scheme.reps, note: `Two tough sessions at ${lastWeight} lb — reset to ${target} lb and build back up.` }
+  }
+  if (hitTarget(sets, scheme, scheme.reps)) {
+    return { targetWeight: lastWeight, reps: scheme.reps, note: `All reps hit at ${lastWeight} lb, but a set was all-out (Max). Repeat it until every set is Hard or easier, then it goes up.` }
   }
   return { targetWeight: lastWeight, reps: scheme.reps, note: `Repeat ${lastWeight} lb and aim to hit all reps.` }
 }

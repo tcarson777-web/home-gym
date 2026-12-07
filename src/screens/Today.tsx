@@ -48,7 +48,10 @@ export default function TodayScreen({ activeSession, onOpenWorkout, goTo }: Prop
         return o && (it.exerciseId === o.origId || excluded.includes(o.origId)) ? o.item : it
       }),
     }))
-    return { ...basePlan, blocks, estimatedMinutes: estimateMinutes(blocks) }
+    // Keep the plan's pace adjustment when swaps/skips change the length.
+    const pace = basePlan.estimatedMinutes / (basePlan.rawMinutes || basePlan.estimatedMinutes || 1)
+    const raw = estimateMinutes(blocks)
+    return { ...basePlan, blocks, rawMinutes: raw, estimatedMinutes: Math.round(raw * pace) }
   }, [basePlan, overrides, type, excluded])
   const hasChanges = Object.keys(overrides).some((k) => k.startsWith(`${type}|`))
 
@@ -167,6 +170,9 @@ export default function TodayScreen({ activeSession, onOpenWorkout, goTo }: Prop
                 <h2>{plan.title}</h2>
                 <p className="muted small">
                   ~{plan.estimatedMinutes} min, warm-up included · your range {sessionRange(profile ?? DEFAULT_PROFILE).min}–{sessionRange(profile ?? DEFAULT_PROFILE).max}
+                  {plan.rawMinutes != null && plan.rawMinutes !== plan.estimatedMinutes && (
+                    <span style={{ display: 'block' }}>Timed from your recent workouts, which run {plan.estimatedMinutes > plan.rawMinutes ? 'longer' : 'shorter'} than planned.</span>
+                  )}
                 </p>
               </div>
               <button className="btn primary big" disabled={busy} onClick={start}>

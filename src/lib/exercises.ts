@@ -12,6 +12,7 @@ export type Pattern =
   | 'carry'
   | 'biceps'
   | 'triceps'
+  | 'conditioning'
   | 'warmup'
   | 'yoga'
   | 'mobility'
@@ -24,6 +25,7 @@ export interface Exercise {
   requires: Capability[] // all of these must be available
   lowerBody?: boolean
   alternating?: boolean // one side per set: sets alternate Right / Left
+  repsBased?: boolean // core move done for reps, not for time
   assistable?: boolean // can be done with a band for help (log which sets used it)
   cue: string
 }
@@ -83,12 +85,15 @@ export const EXERCISES: Exercise[] = [
   { id: 'kb_farmer_carry', name: 'Farmer carry (kettlebells)', pattern: 'carry', loading: 'kettlebell', requires: ['kettlebell'], cue: 'Heavy bells, tall posture, short quick steps.' },
   // Core
   { id: 'lm_rotation', name: 'Landmine rotation', pattern: 'core', loading: 'landmine', requires: ['barbell', 'landmine'], cue: 'Arms long, swing the bar end hip to hip by turning your torso and pivoting your feet. Start light. Reps are per side.' },
+  { id: 'cc_knee_raise', name: "Captain's chair knee raise", pattern: 'core', loading: 'bodyweight', requires: ['captains_chair'], repsBased: true, cue: 'Back against the pad, forearms down, curl your knees up toward your chest. No swinging; lower slowly.' },
   { id: 'plank', name: 'Plank', pattern: 'core', loading: 'bodyweight', requires: [], cue: 'Squeeze glutes, ribs down, straight line head to heels.' },
   { id: 'dead_bug', name: 'Dead bug', pattern: 'core', loading: 'bodyweight', requires: [], alternating: true, cue: 'Low back pressed into the floor, slowly extend opposite arm and leg.' },
   { id: 'side_plank', name: 'Side plank', pattern: 'core', loading: 'bodyweight', requires: [], alternating: true, cue: 'Hips high, body straight. Alternate sides each set.' },
   { id: 'hollow_hold', name: 'Hollow body hold', pattern: 'core', loading: 'bodyweight', requires: [], cue: 'Low back flat, arms and legs long and just off the floor.' },
   { id: 'bird_dog', name: 'Bird dog', pattern: 'core', loading: 'bodyweight', requires: [], alternating: true, cue: 'Reach opposite arm and leg long without rocking your hips.' },
-  { id: 'hanging_knee_raise', name: 'Hanging knee raise', pattern: 'core', loading: 'bodyweight', requires: ['pullup_bar'], cue: 'No swinging; curl your pelvis up, not just your knees.' },
+  { id: 'hanging_knee_raise', name: 'Hanging knee raise', pattern: 'core', loading: 'bodyweight', requires: ['pullup_bar'], repsBased: true, cue: 'No swinging; curl your pelvis up, not just your knees.' },
+  // Conditioning
+  { id: 'cardio_intervals', name: 'Rower / elliptical intervals', pattern: 'conditioning', loading: 'bodyweight', requires: ['cardio'], cue: 'Hard for the work time, then keep moving easy through the "rest". Hard = breathing heavily, can\'t talk.' },
   // Warm-up
   { id: 'wu_rope', name: 'Easy jump rope', pattern: 'warmup', loading: 'bodyweight', requires: ['jump_rope'], cue: 'Light and easy, just get warm.' },
   { id: 'wu_cardio', name: 'Easy bike / row', pattern: 'warmup', loading: 'bodyweight', requires: ['cardio'], cue: 'Conversational pace.' },

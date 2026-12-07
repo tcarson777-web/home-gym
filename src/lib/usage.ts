@@ -29,12 +29,14 @@ const NEED_LABEL: Record<Capability, string> = {
   jump_rope: 'Jump rope',
   cardio: 'Bike / rower / treadmill',
   landmine: 'Landmine attachment',
+  captains_chair: "Roman chair / captain's chair",
 }
 
 const LOADING_CAP: Partial<Record<Loading, Capability>> = { dumbbell: 'dumbbell', kettlebell: 'kettlebell', barbell: 'barbell', landmine: 'landmine' }
 
 // Order matters: more specific names first ("pull-up bar" before "bar").
 const KIND_GUESSES: [EquipmentKind, RegExp][] = [
+  ['roman_chair', /roman chair|captain|knee raise station|power tower/i],
   ['pullup_bar', /pull.?up|chin.?up/i],
   ['landmine', /landmine|t.?bar/i],
   ['adjustable_dumbbells', /dumb.?bell|\bdbs?\b/i],
